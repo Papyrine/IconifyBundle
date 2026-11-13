@@ -6,8 +6,11 @@ static class GeneratorRunner
         string prefix = "feather",
         string source = "public class Dummy;",
         string? razor = null,
-        bool runtime = true) =>
-        Drive(data, disk, prefix, source, razor, runtime, out _, out _).GetRunResult();
+        bool runtime = true,
+        string? rasterFormats = null,
+        string? rasterSizes = null,
+        string? rasterColor = null) =>
+        Drive(data, disk, prefix, source, razor, runtime, rasterFormats, rasterSizes, rasterColor, out _, out _).GetRunResult();
 
     /// <summary>
     /// Runs the generator and returns the errors of the compilation it produces, so a test can prove the
@@ -27,7 +30,7 @@ static class GeneratorRunner
         string source,
         bool runtime = true)
     {
-        Drive(data, false, "feather", source, null, runtime, out var output, out var generatorDiagnostics);
+        Drive(data, false, "feather", source, null, runtime, null, null, null, out var output, out var generatorDiagnostics);
         return
         [
             .. generatorDiagnostics,
@@ -55,7 +58,7 @@ static class GeneratorRunner
                 generators: [new IconifyBundleGenerator().AsSourceGenerator()],
                 additionalTexts: [new TestAdditionalText("pack.icondata", data)],
                 parseOptions: parseOptions,
-                optionsProvider: new TestOptionsProvider(false, "feather"),
+                optionsProvider: new TestOptionsProvider(false, "feather", null, null, null),
                 driverOptions: new(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true))
             .RunGenerators(compilation);
 
@@ -74,6 +77,9 @@ static class GeneratorRunner
         string source,
         string? razor,
         bool runtime,
+        string? rasterFormats,
+        string? rasterSizes,
+        string? rasterColor,
         out Compilation output,
         out ImmutableArray<Diagnostic> diagnostics)
     {
@@ -104,7 +110,7 @@ static class GeneratorRunner
             generators: [new IconifyBundleGenerator().AsSourceGenerator()],
             additionalTexts: additionalTexts.ToImmutable(),
             parseOptions: parseOptions,
-            optionsProvider: new TestOptionsProvider(disk, prefix));
+            optionsProvider: new TestOptionsProvider(disk, prefix, rasterFormats, rasterSizes, rasterColor));
 
         return driver.RunGeneratorsAndUpdateCompilation(compilation, out output, out diagnostics);
     }
@@ -134,9 +140,9 @@ static class GeneratorRunner
             SourceText.From(text);
     }
 
-    sealed class TestOptionsProvider(bool disk, string prefix) : AnalyzerConfigOptionsProvider
+    sealed class TestOptionsProvider(bool disk, string prefix, string? rasterFormats, string? rasterSizes, string? rasterColor) : AnalyzerConfigOptionsProvider
     {
-        public override AnalyzerConfigOptions GlobalOptions { get; } = new GlobalOptionsImpl(disk);
+        public override AnalyzerConfigOptions GlobalOptions { get; } = new GlobalOptionsImpl(disk, rasterFormats, rasterSizes, rasterColor);
 
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => EmptyOptions.Instance;
 
@@ -153,7 +159,7 @@ static class GeneratorRunner
         }
     }
 
-    sealed class GlobalOptionsImpl(bool disk) : AnalyzerConfigOptions
+    sealed class GlobalOptionsImpl(bool disk, string? rasterFormats, string? rasterSizes, string? rasterColor) : AnalyzerConfigOptions
     {
         public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
         {
@@ -163,8 +169,15 @@ static class GeneratorRunner
                 return true;
             }
 
-            value = null;
-            return false;
+            // The names and forms IconifyBundle.targets hands over (comma lists, colour without '#').
+            value = key switch
+            {
+                "build_property._IconifyBundleRasterFormat" => rasterFormats,
+                "build_property._IconifyBundleRasterSizes" => rasterSizes,
+                "build_property._IconifyBundleRasterColor" => rasterColor,
+                _ => null
+            };
+            return value != null;
         }
     }
 
