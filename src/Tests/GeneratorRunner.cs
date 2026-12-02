@@ -5,14 +5,44 @@ static class GeneratorRunner
         bool disk,
         string prefix = "feather",
         string source = "public class Dummy;",
-        string? razor = null)
+        string? razor = null,
+        bool runtime = true) =>
+        Drive(data, disk, prefix, source, razor, runtime, out _, out _).GetRunResult();
+
+    /// <summary>
+    /// Runs the generator and returns the errors of the compilation it produces, so a test can prove the
+    /// generated source (with the consumer's code) builds.
+    /// </summary>
+    public static IReadOnlyList<Diagnostic> CompileErrors(
+        string? data,
+        string source,
+        bool runtime = true)
+    {
+        Drive(data, false, "feather", source, null, runtime, out var output, out var generatorDiagnostics);
+        return generatorDiagnostics
+            .Concat(output.GetDiagnostics())
+            .Where(_ => _.Severity == DiagnosticSeverity.Error)
+            .ToList();
+    }
+
+    static GeneratorDriver Drive(
+        string? data,
+        bool disk,
+        string prefix,
+        string source,
+        string? razor,
+        bool runtime,
+        out Compilation output,
+        out ImmutableArray<Diagnostic> diagnostics)
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
 
+        // Without the runtime the compilation is the embedded-mode consumer: the packs were referenced
+        // build-time only, so neither IconifyBundle nor any pack assembly is a reference.
         var compilation = CSharpCompilation.Create(
             "GeneratorTest",
             [CSharpSyntaxTree.ParseText(source, parseOptions)],
-            references,
+            runtime ? references : platformReferences,
             new(OutputKind.DynamicallyLinkedLibrary));
 
         // Razor markup is handed to the compiler as an AdditionalFile (the Razor SDK does this so its own
@@ -34,23 +64,25 @@ static class GeneratorRunner
             parseOptions: parseOptions,
             optionsProvider: new TestOptionsProvider(disk, prefix));
 
-        return driver.RunGenerators(compilation).GetRunResult();
+        return driver.RunGeneratorsAndUpdateCompilation(compilation, out output, out diagnostics);
     }
 
-    static List<MetadataReference> references = BuildReferences();
+    // The platform, without the IconifyBundle runtime. The test host loads IconifyBundle (the tests reference
+    // it), so it is in the trusted platform assemblies and has to be filtered out.
+    static List<MetadataReference> platformReferences =
+        ((string) AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
+        .Split(Path.PathSeparator)
+        .Where(_ => _.Length > 0 &&
+                    !Path.GetFileName(_).StartsWith("IconifyBundle", StringComparison.OrdinalIgnoreCase))
+        .Select(MetadataReference (_) => MetadataReference.CreateFromFile(_))
+        .ToList();
 
-    static List<MetadataReference> BuildReferences()
-    {
-        var references = ((string) AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!)
-            .Split(Path.PathSeparator)
-            .Where(_ => _.Length > 0)
-            .Select(MetadataReference (_) => MetadataReference.CreateFromFile(_))
-            .ToList();
-
-        // The IconifyBundle runtime, so [IconifyPack]/Icon resolve and usage detection works.
-        references.Add(MetadataReference.CreateFromFile(typeof(IconifyPackAttribute).Assembly.Location));
-        return references;
-    }
+    // The IconifyBundle runtime, so [IconifyPack]/Icon resolve and usage detection works.
+    static List<MetadataReference> references =
+    [
+        ..platformReferences,
+        MetadataReference.CreateFromFile(typeof(IconifyPackAttribute).Assembly.Location)
+    ];
 
     sealed class TestAdditionalText(string path, string text) : AdditionalText
     {

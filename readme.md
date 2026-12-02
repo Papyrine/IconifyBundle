@@ -99,6 +99,36 @@ using var stream = icon.OpenStream();
 The `<Iconify>` component renders the icon as an inline `<svg>` (extra attributes like `class`/`style` are splatted onto it). There is also an `Icon.ToMarkup()` extension returning a `MarkupString`.
 
 
+## Build-time only (no runtime dependency)
+
+A library can use icons without taking a runtime dependency on any IconifyBundle assembly, so neither its
+package nor the apps that consume it carry one. Reference the packs build-time only:
+
+```xml
+<PackageReference Include="IconifyBundle" PrivateAssets="all" IncludeAssets="build;buildtransitive" />
+<PackageReference Include="IconifyBundle.Feather" PrivateAssets="all" IncludeAssets="build;buildtransitive" />
+```
+
+Only the build assets flow: the generator and the pack's icon data. With no IconifyBundle assembly referenced,
+the generator embeds everything the code needs into the consuming assembly as `internal` types:
+
+* `Icon` and `SvgBuilder`, plus the `ToMarkup` extensions when the project references Blazor.
+* The pack class (e.g. `Feather`), with a member for each icon the assembly uses and only those, each
+  carrying its icon data inline.
+
+Code is written exactly as against the runtime (`Feather.Activity`, `icon.Svg`, `icon.ToMarkup()`). The
+embedded types are internal, so:
+
+* They cannot appear in the library's public API.
+* The `<Iconify>` component is not available (Razor only binds public components). Render with
+  `@icon.ToMarkup()` instead.
+* The runtime-only APIs (`IconPack`, `IconRegistry`, `IconifyJson`, `PathOf`) are not embedded, and Disk mode
+  is ignored: the icon data is always baked in.
+
+Embedded mode is chosen automatically when the compilation has no `IconifyBundle` assembly reference.
+Naming `IconifyBundle` directly, as above, ensures the build gets a generator version that supports it.
+
+
 ## Iconify JSON
 
 The static `IconifyJson` class reads and writes the [iconify JSON format](https://iconify.design/docs/types/iconify-json.html)- the same shape published as `@iconify-json/*` and consumed by tooling like [Mermaid](https://github.com/mermaid-js/mermaid) and [Naiad](https://github.com/Papyrine/Naiad) - so IconifyBundle icons can be handed to any iconify-format consumer and arbitrary iconify JSON can be parsed back into `Icon`s. Three flows are supported.
