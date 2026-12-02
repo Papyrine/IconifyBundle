@@ -20,16 +20,24 @@ public sealed class Manifest : IEquatable<Manifest>
     /// </summary>
     public IReadOnlyDictionary<string, IconData> Data { get; }
 
+    /// <summary>
+    /// Icons upstream renamed, keyed by the old name (kept by iconify as an alias) with the icon it now names.
+    /// Their members are marked <c>[Obsolete]</c>, pointing at the new one.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Renamed { get; }
+
     Manifest(
         string prefix,
         string className,
         IReadOnlyList<string> iconNames,
-        IReadOnlyDictionary<string, IconData> data)
+        IReadOnlyDictionary<string, IconData> data,
+        IReadOnlyDictionary<string, string> renamed)
     {
         Prefix = prefix;
         ClassName = className;
         IconNames = iconNames;
         Data = data;
+        Renamed = renamed;
     }
 
     /// <summary>
@@ -42,6 +50,7 @@ public sealed class Manifest : IEquatable<Manifest>
         string? className = null;
         var names = new List<string>();
         var data = new Dictionary<string, IconData>(StringComparer.Ordinal);
+        var renamed = new Dictionary<string, string>(StringComparer.Ordinal);
         var inHeader = true;
 
         foreach (var raw in content.Split('\n'))
@@ -72,6 +81,14 @@ public sealed class Manifest : IEquatable<Manifest>
                             break;
                         case "class":
                             className = value;
+                            break;
+                        case "renamed":
+                            var space = value.IndexOf(' ');
+                            if (space > 0)
+                            {
+                                renamed[value.Substring(0, space)] = value.Substring(space + 1).Trim();
+                            }
+
                             break;
                     }
 
@@ -106,10 +123,17 @@ public sealed class Manifest : IEquatable<Manifest>
         }
 
         className ??= IdentifierNaming.ToPascalCase(prefix);
-        return new(prefix, className, names, data);
+        return new(prefix, className, names, data, renamed);
     }
 
     static readonly char[] separators = ['\t'];
+
+    /// <summary>
+    /// Formats one <c>renamed=old new</c> header line: <paramref name="name"/> is upstream's old name for
+    /// <paramref name="icon"/>.
+    /// </summary>
+    public static string FormatRenamedLine(string name, string icon) =>
+        $"renamed={name} {icon}";
 
     /// <summary>Formats one <c>name\twidth\theight\tbody</c> data line (body escaped).</summary>
     public static string FormatDataLine(string name, double width, double height, string body) =>
@@ -165,7 +189,8 @@ public sealed class Manifest : IEquatable<Manifest>
         if (Prefix != other.Prefix ||
             ClassName != other.ClassName ||
             IconNames.Count != other.IconNames.Count ||
-            Data.Count != other.Data.Count)
+            Data.Count != other.Data.Count ||
+            Renamed.Count != other.Renamed.Count)
         {
             return false;
         }
@@ -182,6 +207,15 @@ public sealed class Manifest : IEquatable<Manifest>
         {
             if (!other.Data.TryGetValue(pair.Key, out var value) ||
                 !value.Equals(pair.Value))
+            {
+                return false;
+            }
+        }
+
+        foreach (var pair in Renamed)
+        {
+            if (!other.Renamed.TryGetValue(pair.Key, out var renamedTo) ||
+                renamedTo != pair.Value)
             {
                 return false;
             }

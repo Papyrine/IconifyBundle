@@ -16,12 +16,20 @@ static class GeneratorRunner
     public static IReadOnlyList<Diagnostic> CompileErrors(
         string? data,
         string source,
+        bool runtime = true) =>
+        Compile(data, source, runtime)
+            .Where(_ => _.Severity == DiagnosticSeverity.Error)
+            .ToList();
+
+    /// <summary>Every diagnostic of the generator run and of the compilation it produces.</summary>
+    public static IReadOnlyList<Diagnostic> Compile(
+        string? data,
+        string source,
         bool runtime = true)
     {
         Drive(data, false, "feather", source, null, runtime, out var output, out var generatorDiagnostics);
         return generatorDiagnostics
             .Concat(output.GetDiagnostics())
-            .Where(_ => _.Severity == DiagnosticSeverity.Error)
             .ToList();
     }
 

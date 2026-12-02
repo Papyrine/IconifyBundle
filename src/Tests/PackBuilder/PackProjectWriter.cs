@@ -27,27 +27,32 @@ static class PackProjectWriter
 
         using var document = await JsonDocument.ParseAsync(json);
         var root = document.RootElement;
-        var defaultWidth = root.TryGetProperty("width", out var w) ? w.GetDouble() : 16;
-        var defaultHeight = root.TryGetProperty("height", out var h) ? h.GetDouble() : 16;
-        var iconsElement = root.GetProperty("icons");
 
         // The pack data file: header + one "name\twidth\theight\tbody" line per icon. Shipped as an
         // AdditionalFile (not embedded in the assembly) for the generator to read at build time, so it can
-        // materialise only the icons a consumer uses.
-        var names = new List<string>();
-        var data = new StringBuilder($"prefix={prefix}\nclass={pascal}\n\n");
-
-        foreach (var entry in iconsElement.EnumerateObject())
+        // materialise only the icons a consumer uses. The icons come first and the aliases after them, so
+        // when two names map to one member the real icon keeps the plain name (Emitter.Members dedups in order).
+        // An alias that only renames gets a "renamed=<alias> <icon>" header line, so the generated member can
+        // be marked [Obsolete] pointing at the new name. A header line an older generator does not know is
+        // skipped, so older generators still read the pack.
+        var icons = IconResolver.Resolve(root);
+        var data = new StringBuilder($"prefix={prefix}\nclass={pascal}\n");
+        foreach (var icon in icons)
         {
-            var name = entry.Name;
-            var value = entry.Value;
-            var body = value.GetProperty("body").GetString()!;
-            var iconWidth = value.TryGetProperty("width", out var iw) ? iw.GetDouble() : defaultWidth;
-            var iconHeight = value.TryGetProperty("height", out var ih) ? ih.GetDouble() : defaultHeight;
-
-            names.Add(name);
-            data.Append(Manifest.FormatDataLine(name, iconWidth, iconHeight, body)).Append('\n');
+            if (icon.RenamedTo is { } renamedTo)
+            {
+                data.Append(Manifest.FormatRenamedLine(icon.Name, renamedTo)).Append('\n');
+            }
         }
+
+        data.Append('\n');
+        foreach (var icon in icons)
+        {
+            data.Append(Manifest.FormatDataLine(icon.Name, icon.Width, icon.Height, icon.Body)).Append('\n');
+        }
+
+        // The pack's icon count is its real icons, as iconify counts them: aliases are extra names for them.
+        var iconCount = root.GetProperty("icons").EnumerateObject().Count();
 
         var dataText = data.ToString();
         await File.WriteAllTextAsync(Path.Combine(packDir, $"{prefix}.icondata"), dataText);
@@ -82,14 +87,14 @@ static class PackProjectWriter
         // The strongly-typed pack class is compiled into the pack assembly; it carries no icon data
         // (members resolve through the runtime registry the consumer's generator populates).
         await File.WriteAllTextAsync(Path.Combine(packDir, $"{pascal}.cs"), Emitter.EmitPackClass(Manifest.Parse(prefix, dataText)));
-        await File.WriteAllTextAsync(Path.Combine(packDir, "readme.md"), BuildReadme(packageId, pascal, displayName, names.Count, licenseTitle, licenseUrl));
+        await File.WriteAllTextAsync(Path.Combine(packDir, "readme.md"), BuildReadme(packageId, pascal, displayName, iconCount, licenseTitle, licenseUrl));
         await File.WriteAllTextAsync(Path.Combine(buildDir, $"{packageId}.props"), BuildProps(prefix));
         await File.WriteAllTextAsync(Path.Combine(buildDir, $"{packageId}.targets"), BuildTargets(prefix, pascal));
 
         var csprojPath = Path.Combine(packDir, $"{packageId}.csproj");
-        await File.WriteAllTextAsync(csprojPath, BuildCsproj(packageId, prefix, displayName, names.Count, licenseSpdx, licenseUrl));
+        await File.WriteAllTextAsync(csprojPath, BuildCsproj(packageId, prefix, displayName, iconCount, licenseSpdx, licenseUrl));
 
-        return new(prefix, packageId, csprojPath, names.Count, licenseTitle, licenseUrl);
+        return new(prefix, packageId, csprojPath, iconCount, licenseTitle, licenseUrl);
     }
 
     static string BuildProps(string prefix) =>
