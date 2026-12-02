@@ -1,0 +1,80 @@
+﻿[
+  {
+    Name: arrow,
+    Width: 24.0,
+    Height: 24.0,
+    Body: <path d="M1 1"/>
+  },
+  {
+    Name: wide,
+    Width: 32.0,
+    Height: 24.0,
+    Body: <g transform="translate(-2 -1)"><rect/></g>
+  },
+  {
+    Name: renamed,
+    Width: 24.0,
+    Height: 24.0,
+    Body: <path d="M1 1"/>
+  },
+  {
+    Name: renamed-again,
+    Width: 24.0,
+    Height: 24.0,
+    Body: <path d="M1 1"/>
+  },
+  {
+    Name: flipped,
+    Width: 24.0,
+    Height: 24.0,
+    Body: <g transform="translate(24 0) scale(-1 1)"><path d="M1 1"/></g>
+  },
+  {
+    Name: flipped-vertical,
+    Width: 24.0,
+    Height: 24.0,
+    Body: <g transform="translate(0 24) scale(1 -1)"><path d="M1 1"/></g>
+  },
+  {
+    Name: flipped-both,
+    Width: 24.0,
+    Height: 24.0,
+    Body: <g transform="rotate(180 12 12)"><path d="M1 1"/></g>
+  },
+  {
+    Name: flipped-twice,
+    Width: 24.0,
+    Height: 24.0,
+    Body: <path d="M1 1"/>
+  },
+  {
+    Name: turned,
+    Width: 24.0,
+    Height: 32.0,
+    Body: <g transform="translate(-1 -2)"><g transform="rotate(90 13 13)"><rect/></g></g>
+  },
+  {
+    Name: turned-twice,
+    Width: 32.0,
+    Height: 24.0,
+    Body: <g transform="translate(-2 -1)"><g transform="rotate(180 18 13)"><rect/></g></g>
+  },
+  {
+    Name: turned-back,
+    Width: 24.0,
+    Height: 32.0,
+    Body: <g transform="translate(-1 -2)"><g transform="rotate(-90 18 18)"><rect/></g></g>
+  },
+  {
+    Name: sized,
+    Width: 20.0,
+    Height: 18.0,
+    Body: <path d="M1 1"/>
+  },
+  {
+    Name: offset,
+    Width: 24.0,
+    Height: 24.0,
+    Body: <g transform="translate(-4 0)"><path d="M1 1"/></g>
+  }
+]
