@@ -45,12 +45,31 @@ public class IconifyBundleGenerator :
             .Where(static manifest => manifest is not null)
             .Select(static (manifest, _) => manifest!);
 
-        var usages = context.SyntaxProvider
+        // Embedded mode: the consuming compilation does not reference the IconifyBundle runtime assembly
+        // (the packs were referenced build-time only, e.g. PrivateAssets="all" IncludeAssets="build;buildtransitive").
+        // The generator then emits the core types and the pack classes (used icons only) as internal source,
+        // so the consuming assembly has no runtime dependency on IconifyBundle.
+        var embedded = context.CompilationProvider.Select(static (compilation, _) => !ReferencesRuntime(compilation));
+        var components = context.CompilationProvider.Select(static (compilation, _) =>
+            compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Components.MarkupString") is not null);
+
+        var memberAccesses = context.SyntaxProvider
             .CreateSyntaxProvider(
                 static (node, _) => node is MemberAccessExpressionSyntax,
                 static (syntaxContext, _) => Usage(syntaxContext))
             .Where(static usage => usage is not null)
             .Select(static (usage, _) => usage!.Value);
+
+        // Accesses that resolve to an [IconifyPack] type (the runtime and pack assemblies are referenced).
+        var usages = memberAccesses
+            .Where(static usage => usage.Prefix is not null)
+            .Select(static (usage, _) => (usage.Prefix!, usage.Member));
+
+        // Accesses whose left side does not resolve at all: in embedded mode the pack class is generated, so
+        // the generator's input compilation cannot bind it. Matched against the pack's class name, like razor.
+        var unresolvedUsages = memberAccesses
+            .Where(static usage => usage.ClassName is not null)
+            .Select(static (usage, _) => (usage.ClassName!, usage.Member));
 
         // Razor (.razor) and Razor Pages/MVC (.cshtml) markup compiles via the Razor source generator, whose
         // output this generator never sees (generators do not observe each other's generated syntax). The
@@ -63,11 +82,11 @@ public class IconifyBundleGenerator :
         // Disk mode: strongly-typed per-icon path members (e.g. Feather.ActivityPath), emitted for every
         // icon so any can be referenced. (Only referenced icons are copied to output.)
         context.RegisterSourceOutput(
-            manifests.Combine(disk),
-            static (productionContext, pair) =>
+            manifests.Combine(disk).Combine(embedded),
+            static (productionContext, data) =>
             {
-                var (manifest, disk) = pair;
-                if (disk)
+                var ((manifest, disk), embedded) = data;
+                if (disk && !embedded)
                 {
                     productionContext.AddSource($"{manifest.ClassName}.Paths.g.cs", Emitter.EmitPathExtensions(manifest));
                 }
@@ -77,21 +96,36 @@ public class IconifyBundleGenerator :
         var registration = manifests.Collect()
             .Combine(usages.Collect())
             .Combine(razorUsages.Collect())
-            .Combine(disk);
+            .Combine(unresolvedUsages.Collect())
+            .Combine(disk)
+            .Combine(embedded.Combine(components));
         context.RegisterSourceOutput(
             registration,
             static (productionContext, data) =>
             {
-                var (((manifests, usages), razorUsages), disk) = data;
+                var (((((manifests, usages), razorUsages), unresolvedUsages), disk), (embedded, components)) = data;
+
+                // Embedded mode always carries the core types once a pack is referenced, so code that names
+                // Icon compiles even before any icon is used. Disk mode needs the runtime, so embedded
+                // mode always bakes the icon data in.
+                if (embedded && manifests.Length > 0)
+                {
+                    productionContext.AddSource("IconifyBundle.Embedded.g.cs", Emitter.EmitEmbeddedCore(components));
+                }
+
                 foreach (var manifest in manifests)
                 {
-                    var used = ResolveUsed(manifest, usages, razorUsages);
+                    var used = ResolveUsed(manifest, usages, embedded ? razorUsages.AddRange(unresolvedUsages) : razorUsages);
                     if (used.Count == 0)
                     {
                         continue;
                     }
 
-                    if (disk)
+                    if (embedded)
+                    {
+                        productionContext.AddSource($"{manifest.ClassName}.g.cs", Emitter.EmitEmbeddedPack(manifest, used));
+                    }
+                    else if (disk)
                     {
                         productionContext.AddSource($"{manifest.ClassName}.Registration.g.cs", Emitter.EmitDiskRegistration(manifest, used));
                         // The pack's build target reads this list to copy the matching .svg files to output.
@@ -105,18 +139,61 @@ public class IconifyBundleGenerator :
             });
     }
 
-    static (string Prefix, string Member)? Usage(GeneratorSyntaxContext context)
+    // A pack member access: either resolved to the pack's prefix (the pack type is referenced), or - when the
+    // left side does not bind to anything - the class-name token it was written with (embedded mode).
+    readonly record struct Use(string? Prefix, string? ClassName, string Member);
+
+    static Use? Usage(GeneratorSyntaxContext context)
     {
         var access = (MemberAccessExpressionSyntax)context.Node;
+        var member = access.Name.Identifier.ValueText;
+        var info = context.SemanticModel.GetSymbolInfo(access.Expression);
 
         // Static access (Feather.Activity): the left operand resolves to the pack type itself.
-        if (context.SemanticModel.GetSymbolInfo(access.Expression).Symbol is INamedTypeSymbol type &&
-            PackPrefix(type) is { } prefix)
+        if (info.Symbol is INamedTypeSymbol type)
         {
-            return (prefix, access.Name.Identifier.ValueText);
+            if (PackPrefix(type) is { } prefix)
+            {
+                return new(prefix, null, member);
+            }
+
+            return null;
+        }
+
+        // Unbound: in embedded mode the pack class is generated, so it is not in the input compilation. Take
+        // the rightmost name of the left side (Feather, IconifyBundle.Feather, global::IconifyBundle.Feather).
+        if (info.Symbol is null &&
+            info.CandidateSymbols.IsEmpty &&
+            RightmostName(access.Expression) is { } className)
+        {
+            return new(null, className, member);
         }
 
         return null;
+    }
+
+    static string? RightmostName(ExpressionSyntax expression) =>
+        expression switch
+        {
+            IdentifierNameSyntax identifier => identifier.Identifier.ValueText,
+            MemberAccessExpressionSyntax memberAccess => memberAccess.Name.Identifier.ValueText,
+            AliasQualifiedNameSyntax alias => alias.Name.Identifier.ValueText,
+            _ => null
+        };
+
+    // The runtime is referenced when the IconifyBundle assembly supplies Icon. Checked by assembly (not just
+    // by type name) so an internal Icon embedded into another referenced assembly is never mistaken for it.
+    static bool ReferencesRuntime(Compilation compilation)
+    {
+        foreach (var type in compilation.GetTypesByMetadataName("IconifyBundle.Icon"))
+        {
+            if (type.ContainingAssembly?.Name == "IconifyBundle")
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     static string? PackPrefix(INamedTypeSymbol type)

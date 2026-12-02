@@ -61,4 +61,81 @@ public class IconifyBundleGeneratorTests
     [Test]
     public Task Resource_mode_detects_razor_usage() =>
         Verify(GeneratorRunner.Run(featherData, disk: false, razor: razorUsage));
+
+    // Embedded mode: the packs are referenced build-time only, so neither the runtime nor the pack assembly
+    // is a reference and Feather does not bind in the generator's input. The consumer is written exactly as
+    // it would be against the runtime.
+    const string embeddedUsage =
+        """
+        using IconifyBundle;
+
+        class Use
+        {
+            public static Icon A = Feather.Activity;
+            public static Icon B = IconifyBundle.Feather._1password;
+            public static string Svg = Feather.Activity.Svg;
+        }
+        """;
+
+    [Test]
+    public Task Embedded_mode_emits_core_and_only_used_icons() =>
+        Verify(GeneratorRunner.Run(featherData, disk: false, source: embeddedUsage, runtime: false));
+
+    [Test]
+    public Task Embedded_mode_ignores_disk_mode() =>
+        Verify(GeneratorRunner.Run(featherData, disk: true, source: embeddedUsage, runtime: false));
+
+    [Test]
+    public Task Embedded_mode_detects_razor_usage() =>
+        Verify(GeneratorRunner.Run(featherData, disk: false, razor: razorUsage, runtime: false));
+
+    [Test]
+    public Task Embedded_mode_with_no_usage_emits_only_core() =>
+        Verify(GeneratorRunner.Run(featherData, disk: false, runtime: false));
+
+    // Blazor is detected by MarkupString; a stand-in is enough for the generator to add ToMarkup.
+    const string componentsUsage =
+        """
+        namespace Microsoft.AspNetCore.Components
+        {
+            public readonly struct MarkupString
+            {
+                public MarkupString(string value) => Value = value;
+                public string Value { get; }
+            }
+        }
+
+        class Use
+        {
+            public static Microsoft.AspNetCore.Components.MarkupString A =
+                IconifyBundle.IconExtensions.ToMarkup(IconifyBundle.Feather.Activity, 32, 32, "big");
+        }
+        """;
+
+    [Test]
+    public Task Embedded_mode_adds_markup_helpers_for_blazor() =>
+        Verify(GeneratorRunner.Run(featherData, disk: false, source: componentsUsage, runtime: false));
+
+    [Test]
+    public async Task Embedded_mode_compiles_without_the_runtime()
+    {
+        var errors = GeneratorRunner.CompileErrors(featherData, embeddedUsage, runtime: false);
+        await Assert.That(errors.Select(_ => _.ToString())).IsEmpty();
+    }
+
+    [Test]
+    public async Task Embedded_mode_with_blazor_compiles_without_the_runtime()
+    {
+        var errors = GeneratorRunner.CompileErrors(featherData, componentsUsage, runtime: false);
+        await Assert.That(errors.Select(_ => _.ToString())).IsEmpty();
+    }
+
+    // With the runtime referenced, nothing is embedded: the existing registration output is unchanged.
+    [Test]
+    public async Task Runtime_mode_embeds_nothing()
+    {
+        var result = GeneratorRunner.Run(featherData, disk: false, source: usage);
+        var hints = result.GeneratedTrees.Select(_ => Path.GetFileName(_.FilePath)).ToList();
+        await Assert.That(hints).IsEquivalentTo(["Feather.Registration.g.cs"]);
+    }
 }
