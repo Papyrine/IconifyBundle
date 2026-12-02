@@ -47,9 +47,20 @@ public class IconResolverTests
     {
         var icons = ResolvePack().ToDictionary(_ => _.Name);
         var arrow = icons["arrow"];
-        await Assert.That(icons["renamed"] with { Name = "arrow", RenamedTo = null }).IsEqualTo(arrow);
-        await Assert.That(icons["renamed-again"] with { Name = "arrow", RenamedTo = null }).IsEqualTo(arrow);
-        await Assert.That(icons["flipped-twice"] with { Name = "arrow" }).IsEqualTo(arrow);
+        await Assert.That(icons["renamed"] with
+        {
+            Name = "arrow",
+            RenamedTo = null
+        }).IsEqualTo(arrow);
+        await Assert.That(icons["renamed-again"] with
+        {
+            Name = "arrow",
+            RenamedTo = null
+        }).IsEqualTo(arrow);
+        await Assert.That(icons["flipped-twice"] with
+        {
+            Name = "arrow"
+        }).IsEqualTo(arrow);
     }
 
     // Only an alias whose whole chain sets nothing but its parent is a rename (its member is marked obsolete);
@@ -96,10 +107,11 @@ public class IconResolverTests
             }
             """);
         var icons = IconResolver.Resolve(document.RootElement);
-        await Assert.That(icons).IsEquivalentTo(
-        [
-            new IconResolver.ResolvedIcon("a", 16, 16, "<circle/>"),
-            new IconResolver.ResolvedIcon("b", 20, 16, "<rect/>")
-        ]);
+        await Assert.That(icons)
+            .IsEquivalentTo<IList<IconResolver.ResolvedIcon>, IconResolver.ResolvedIcon>(
+            [
+                new("a", 16, 16, "<circle/>"),
+                new("b", 20, 16, "<rect/>")
+            ]);
     }
 }

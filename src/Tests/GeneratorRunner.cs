@@ -28,9 +28,11 @@ static class GeneratorRunner
         bool runtime = true)
     {
         Drive(data, false, "feather", source, null, runtime, out var output, out var generatorDiagnostics);
-        return generatorDiagnostics
-            .Concat(output.GetDiagnostics())
-            .ToList();
+        return
+        [
+            .. generatorDiagnostics,
+            .. output.GetDiagnostics()
+        ];
     }
 
     static GeneratorDriver Drive(
