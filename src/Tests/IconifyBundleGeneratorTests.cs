@@ -130,6 +130,41 @@ public class IconifyBundleGeneratorTests
         await Assert.That(errors.Select(_ => _.ToString())).IsEmpty();
     }
 
+    // A pack where upstream renamed alert-circle to circle-alert, keeping the old name as an alias.
+    const string renamedData =
+        """
+        prefix=feather
+        class=Feather
+        renamed=alert-circle circle-alert
+
+        circle-alert	24	24	<circle cx="12"/>
+        alert-circle	24	24	<circle cx="12"/>
+
+        """;
+
+    // The old name still compiles, with the obsolete warning naming the new member (and is not an error).
+    [Test]
+    public async Task Embedded_mode_renamed_icon_warns_with_the_new_name()
+    {
+        var diagnostics = GeneratorRunner.Compile(
+            renamedData,
+            """
+            using IconifyBundle;
+
+            class Use
+            {
+                public static Icon A = Feather.AlertCircle;
+                public static Icon B = Feather.CircleAlert;
+            }
+            """,
+            runtime: false);
+
+        await Assert.That(diagnostics.Where(_ => _.Severity == DiagnosticSeverity.Error).Select(_ => _.ToString())).IsEmpty();
+        var obsolete = diagnostics.Where(_ => _.Id == "CS0618").Select(_ => _.GetMessage()).ToList();
+        await Assert.That(obsolete).IsEquivalentTo(
+            ["'Feather.AlertCircle' is obsolete: 'Renamed upstream: use CircleAlert ('circle-alert').'"]);
+    }
+
     // With the runtime referenced, nothing is embedded: the existing registration output is unchanged.
     [Test]
     public async Task Runtime_mode_embeds_nothing()

@@ -32,9 +32,21 @@ static class PackProjectWriter
         // AdditionalFile (not embedded in the assembly) for the generator to read at build time, so it can
         // materialise only the icons a consumer uses. The icons come first and the aliases after them, so
         // when two names map to one member the real icon keeps the plain name (Emitter.Members dedups in order).
-        var data = new StringBuilder($"prefix={prefix}\nclass={pascal}\n\n");
+        // An alias that only renames gets a "renamed=<alias> <icon>" header line, so the generated member can
+        // be marked [Obsolete] pointing at the new name. A header line an older generator does not know is
+        // skipped, so older generators still read the pack.
+        var icons = IconResolver.Resolve(root);
+        var data = new StringBuilder($"prefix={prefix}\nclass={pascal}\n");
+        foreach (var icon in icons)
+        {
+            if (icon.RenamedTo is { } renamedTo)
+            {
+                data.Append(Manifest.FormatRenamedLine(icon.Name, renamedTo)).Append('\n');
+            }
+        }
 
-        foreach (var icon in IconResolver.Resolve(root))
+        data.Append('\n');
+        foreach (var icon in icons)
         {
             data.Append(Manifest.FormatDataLine(icon.Name, icon.Width, icon.Height, icon.Body)).Append('\n');
         }

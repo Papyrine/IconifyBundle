@@ -15,13 +15,15 @@
     Name: renamed,
     Width: 24.0,
     Height: 24.0,
-    Body: <path d="M1 1"/>
+    Body: <path d="M1 1"/>,
+    RenamedTo: arrow
   },
   {
     Name: renamed-again,
     Width: 24.0,
     Height: 24.0,
-    Body: <path d="M1 1"/>
+    Body: <path d="M1 1"/>,
+    RenamedTo: arrow
   },
   {
     Name: flipped,

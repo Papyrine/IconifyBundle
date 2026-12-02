@@ -70,8 +70,11 @@ public static class Emitter
 
         // No per-member XML doc comments: packs build with GenerateDocumentationFile=false (so docs are
         // never emitted), and for the largest packs the comments double the source size and compile time.
-        foreach (var (name, member) in Members(manifest))
+        var members = Members(manifest);
+        var memberOf = MemberLookup(members);
+        foreach (var (name, member) in members)
         {
+            builder.Append(Obsolete(manifest, name, memberOf));
             builder.Append(
                 $"""
                      public static global::IconifyBundle.Icon {member} => pack["{Literal(name)}"];
@@ -318,11 +321,7 @@ public static class Emitter
     /// </summary>
     public static string EmitEmbeddedPack(Manifest manifest, IEnumerable<string> usedIconNames)
     {
-        var members = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var (name, member) in Members(manifest))
-        {
-            members[name] = member;
-        }
+        var members = MemberLookup(Members(manifest));
 
         var builder = new StringBuilder(
             $$"""
@@ -347,6 +346,7 @@ public static class Emitter
                 continue;
             }
 
+            builder.Append(Obsolete(manifest, name, members));
             builder.Append(
                 $"""
                      public static global::IconifyBundle.Icon {member} =>
@@ -361,6 +361,33 @@ public static class Emitter
 
             """);
         return builder.ToString();
+    }
+
+    // Icon name -> member name.
+    static Dictionary<string, string> MemberLookup(List<(string IconName, string Member)> members)
+    {
+        var lookup = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var (name, member) in members)
+        {
+            lookup[name] = member;
+        }
+
+        return lookup;
+    }
+
+    // An icon upstream renamed keeps its old member, marked obsolete and pointing at the new one.
+    static string Obsolete(Manifest manifest, string name, Dictionary<string, string> memberOf)
+    {
+        if (!manifest.Renamed.TryGetValue(name, out var renamedTo) ||
+            !memberOf.TryGetValue(renamedTo, out var newMember))
+        {
+            return "";
+        }
+
+        return $"""
+                    [global::System.Obsolete("Renamed upstream: use {newMember} ('{Literal(renamedTo)}').")]
+
+                """;
     }
 
     static StringBuilder StartRegistration(Manifest manifest) =>

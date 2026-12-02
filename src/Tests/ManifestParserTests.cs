@@ -22,6 +22,29 @@ public class ManifestParserTests
     }
 
     [Test]
+    public async Task Parses_renamed_headers()
+    {
+        var manifest = Manifest.Parse(
+            "lucide",
+            """
+            prefix=lucide
+            class=Lucide
+            renamed=bold letter-b
+            renamed=link-2 link-horizontal
+
+            letter-b
+            link-horizontal
+            bold
+            link-2
+            """);
+
+        await Assert.That(manifest.IconNames.Count).IsEqualTo(4);
+        await Assert.That(manifest.Renamed.Count).IsEqualTo(2);
+        await Assert.That(manifest.Renamed["bold"]).IsEqualTo("letter-b");
+        await Assert.That(manifest.Renamed["link-2"]).IsEqualTo("link-horizontal");
+    }
+
+    [Test]
     public async Task Defaults_class_from_prefix()
     {
         var manifest = Manifest.Parse(

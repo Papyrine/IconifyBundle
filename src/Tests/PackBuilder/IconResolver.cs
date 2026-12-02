@@ -10,7 +10,12 @@ using System.Globalization;
 /// </summary>
 public static class IconResolver
 {
-    public readonly record struct ResolvedIcon(string Name, double Width, double Height, string Body);
+    /// <param name="RenamedTo">
+    /// For an alias that only renames (its chain sets nothing but <c>parent</c>), the icon it names: upstream
+    /// renamed the icon and kept this name as an alias. Null for icons, and for aliases that flip, rotate or
+    /// resize, which are variants rather than renames.
+    /// </param>
+    public readonly record struct ResolvedIcon(string Name, double Width, double Height, string Body, string? RenamedTo = null);
 
     // An icon's or alias's own properties; null where it does not set one.
     record struct Props(
@@ -60,10 +65,17 @@ public static class IconResolver
         var result = new List<ResolvedIcon>(order.Count);
         foreach (var name in order)
         {
-            if (Merge(name, icons, aliases) is not { } merged)
+            if (Merge(name, icons, aliases) is not { } resolved)
             {
                 // A dangling or cyclic alias: iconify drops it too.
                 continue;
+            }
+
+            var (merged, target, plain) = resolved;
+            string? renamedTo = null;
+            if (target != name && plain)
+            {
+                renamedTo = target;
             }
 
             result.Add(Render(
@@ -75,7 +87,10 @@ public static class IconResolver
                 merged.Height ?? defaultHeight,
                 merged.Rotate,
                 merged.HFlip,
-                merged.VFlip));
+                merged.VFlip) with
+            {
+                RenamedTo = renamedTo
+            });
         }
 
         return result;
@@ -92,8 +107,9 @@ public static class IconResolver
             Flag(element, "hFlip"),
             Flag(element, "vFlip"));
 
-    // The icon at the end of the chain, with each alias from the parent end down applied over it.
-    static Props? Merge(
+    // The icon at the end of the chain, with each alias from the parent end down applied over it; that
+    // icon's name; and whether every alias on the way only renamed.
+    static (Props Props, string Target, bool Plain)? Merge(
         string name,
         Dictionary<string, Props> icons,
         Dictionary<string, (string Parent, Props Props)> aliases)
@@ -105,12 +121,14 @@ public static class IconResolver
             if (icons.TryGetValue(current, out var icon))
             {
                 var merged = icon;
+                var plain = true;
                 for (var i = chain.Count - 1; i >= 0; i--)
                 {
                     merged = Apply(merged, chain[i]);
+                    plain &= IsRename(chain[i]);
                 }
 
-                return merged;
+                return (merged, current, plain);
             }
 
             if (!aliases.TryGetValue(current, out var alias))
@@ -124,6 +142,19 @@ public static class IconResolver
 
         return null;
     }
+
+    // An alias that sets nothing but its parent.
+    static bool IsRename(Props alias) =>
+        alias is
+        {
+            Left: null,
+            Top: null,
+            Width: null,
+            Height: null,
+            Rotate: 0,
+            HFlip: false,
+            VFlip: false
+        };
 
     // mergeIconData: the child's sizes and offsets win, flips toggle, rotations add (mod 4).
     static Props Apply(Props parent, Props child) =>

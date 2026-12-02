@@ -47,9 +47,25 @@ public class IconResolverTests
     {
         var icons = ResolvePack().ToDictionary(_ => _.Name);
         var arrow = icons["arrow"];
-        await Assert.That(icons["renamed"] with { Name = "arrow" }).IsEqualTo(arrow);
-        await Assert.That(icons["renamed-again"] with { Name = "arrow" }).IsEqualTo(arrow);
+        await Assert.That(icons["renamed"] with { Name = "arrow", RenamedTo = null }).IsEqualTo(arrow);
+        await Assert.That(icons["renamed-again"] with { Name = "arrow", RenamedTo = null }).IsEqualTo(arrow);
         await Assert.That(icons["flipped-twice"] with { Name = "arrow" }).IsEqualTo(arrow);
+    }
+
+    // Only an alias whose whole chain sets nothing but its parent is a rename (its member is marked obsolete);
+    // one that flips, rotates or resizes anywhere on the chain is a variant, even if the flips cancel out.
+    [Test]
+    public async Task Only_plain_aliases_are_renames()
+    {
+        var renames = ResolvePack()
+            .Where(_ => _.RenamedTo is not null)
+            .ToDictionary(_ => _.Name, _ => _.RenamedTo);
+        await Assert.That(renames).IsEquivalentTo(
+            new Dictionary<string, string?>
+            {
+                ["renamed"] = "arrow",
+                ["renamed-again"] = "arrow"
+            });
     }
 
     // An alias of the same name as a real icon, a dangling alias and a cycle are all dropped.
