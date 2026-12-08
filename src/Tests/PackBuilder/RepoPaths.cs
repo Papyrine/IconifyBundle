@@ -4,7 +4,7 @@ static class RepoPaths
 {
     static RepoPaths()
     {
-        Root = Path.GetFullPath(Path.Combine(ProjectFiles.SolutionDirectory, "../"));
+        Root = (ProjectFiles.SolutionDirectory + "../").FullPath;
         Packs = Path.Combine(Root, "packs");
         Cache = Path.Combine(Root, ".cache");
         var propsPath = Path.Combine(Root, "Version.props");
