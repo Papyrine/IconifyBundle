@@ -43,7 +43,7 @@ public class DiskModeTests
     [Test]
     public async Task Publish_includes_used_svgs()
     {
-        var project = Path.GetFullPath(ProjectFiles.ProjectFile);
+        var project = ProjectFiles.ProjectFile.FullPath;
         var configuration = BuildConfiguration();
         var publishDir = Path.Combine(Path.GetTempPath(), "iconifybundle-publish-" + Guid.NewGuid().ToString("N"));
 

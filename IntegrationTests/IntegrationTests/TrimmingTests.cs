@@ -12,8 +12,7 @@ public class TrimmingTests
     [Explicit]
     public async Task Materialised_icons_survive_trimming_and_dynamic_misses_throw()
     {
-        var project = Path.GetFullPath(
-            Path.Combine(ProjectFiles.ProjectDirectory, "..", "TrimmedConsumer", "TrimmedConsumer.csproj"));
+        var project = (ProjectFiles.ProjectDirectory + "../TrimmedConsumer/TrimmedConsumer.csproj").FullPath;
         var rid = RuntimeInformation.RuntimeIdentifier;
         var outDir = Path.Combine(Path.GetTempPath(), "iconifybundle-trim-" + Guid.NewGuid().ToString("N"));
 
