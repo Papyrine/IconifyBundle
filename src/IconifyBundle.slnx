@@ -8,5 +8,6 @@
     <File Path="mdsnippets.json" />
   </Folder>
   <Project Path="IconifyBundle.Blazor/IconifyBundle.Blazor.csproj" />
+  <Project Path="Benchmarks/Benchmarks.csproj" />
   <Project Path="Tests/Tests.csproj" />
 </Solution>

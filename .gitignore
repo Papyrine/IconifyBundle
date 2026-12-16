@@ -4,6 +4,7 @@
 [Dd]ebug/
 [Rr]elease/
 artifacts/
+BenchmarkDotNet.Artifacts/
 
 ## Locally built nuget packages, generated pack projects, and the Replicant download cache
 nugets/
