@@ -2,8 +2,8 @@ namespace IconifyBundle.Generator;
 
 /// <summary>
 /// Runs in the consuming compilation. It reads the pack data files shipped by the referenced
-/// <c>IconifyBundle.&lt;Pack&gt;</c> packages, detects which icons the consumer actually uses (static
-/// member accesses on <c>[IconifyPack]</c> types - in C# syntax, and textually in <c>.razor</c>/<c>.cshtml</c>
+/// <c>IconifyBundle.&lt;Pack&gt;</c> packages, detects which icons the consumer actually uses (member
+/// accesses written with a pack's class name - read from the C# syntax, and textually from <c>.razor</c>/<c>.cshtml</c>
 /// files whose generated code this generator cannot see), and materialises only those:
 /// <list type="bullet">
 /// <item>Resource mode (default): a <c>[ModuleInitializer]</c> registering the used icons' bodies inline.</item>
@@ -53,23 +53,42 @@ public class IconifyBundleGenerator :
         var components = context.CompilationProvider.Select(static (compilation, _) =>
             compilation.GetTypeByMetadataName("Microsoft.AspNetCore.Components.MarkupString") is not null);
 
-        var memberAccesses = context.SyntaxProvider
+        // Using aliases, so an access written through one (using F = IconifyBundle.Feather; F.Activity) still
+        // counts. Read off the syntax and pooled across files, ignoring which file an alias is in scope in: the
+        // worst that does is materialise an icon nothing uses.
+        var aliases = context.SyntaxProvider
+            .CreateSyntaxProvider(
+                static (node, _) => node is UsingDirectiveSyntax {Alias: not null},
+                static (syntaxContext, _) => Alias((UsingDirectiveSyntax) syntaxContext.Node))
+            .Where(static alias => alias is not null)
+            .Select(static (alias, _) => alias!.Value)
+            .Collect();
+
+        var packNames = manifests
+            .Select(static (manifest, _) => manifest.ClassName)
+            .Collect()
+            .Combine(aliases)
+            .Select(static (pair, _) => PackNames.Create(pair.Left, pair.Right));
+
+        // Pack accesses in C#, matched by the name they are written with, as razor markup is. Nothing is bound:
+        // a syntax provider re-runs its transform for every matching node of every file on each new compilation,
+        // so binding there cost every edit about three times what binding the whole project once does
+        // (EditBenchmarks). In embedded mode the pack class is generated, so it could not be bound in the
+        // generator's input compilation anyway.
+        //
+        // Accesses that name no pack are dropped before Collect, so typing elsewhere leaves the registration
+        // cached. A name match is all it takes: Feather.Activity counts even where Feather is some other type,
+        // which at worst materialises an icon nothing uses.
+        var usages = context.SyntaxProvider
             .CreateSyntaxProvider(
                 static (node, _) => node is MemberAccessExpressionSyntax,
-                static (syntaxContext, _) => Usage(syntaxContext))
+                static (syntaxContext, _) => Access((MemberAccessExpressionSyntax) syntaxContext.Node))
+            .Where(static access => access is not null)
+            .Select(static (access, _) => access!.Value)
+            .Combine(packNames)
+            .Select(static (pair, _) => pair.Right.Resolve(pair.Left))
             .Where(static usage => usage is not null)
             .Select(static (usage, _) => usage!.Value);
-
-        // Accesses that resolve to an [IconifyPack] type (the runtime and pack assemblies are referenced).
-        var usages = memberAccesses
-            .Where(static usage => usage.Prefix is not null)
-            .Select(static (usage, _) => (usage.Prefix!, usage.Member));
-
-        // Accesses whose left side does not resolve at all: in embedded mode the pack class is generated, so
-        // the generator's input compilation cannot bind it. Matched against the pack's class name, like razor.
-        var unresolvedUsages = memberAccesses
-            .Where(static usage => usage.ClassName is not null)
-            .Select(static (usage, _) => (usage.ClassName!, usage.Member));
 
         // Razor (.razor) and Razor Pages/MVC (.cshtml) markup compiles via the Razor source generator, whose
         // output this generator never sees (generators do not observe each other's generated syntax). The
@@ -96,14 +115,13 @@ public class IconifyBundleGenerator :
         var registration = manifests.Collect()
             .Combine(usages.Collect())
             .Combine(razorUsages.Collect())
-            .Combine(unresolvedUsages.Collect())
             .Combine(disk)
             .Combine(embedded.Combine(components));
         context.RegisterSourceOutput(
             registration,
             static (productionContext, data) =>
             {
-                var (((((manifests, usages), razorUsages), unresolvedUsages), disk), (embedded, components)) = data;
+                var ((((manifests, usages), razorUsages), disk), (embedded, components)) = data;
 
                 // Embedded mode always carries the core types once a pack is referenced, so code that names
                 // Icon compiles even before any icon is used. Disk mode needs the runtime, so embedded
@@ -115,7 +133,7 @@ public class IconifyBundleGenerator :
 
                 foreach (var manifest in manifests)
                 {
-                    var used = ResolveUsed(manifest, usages, embedded ? razorUsages.AddRange(unresolvedUsages) : razorUsages);
+                    var used = ResolveUsed(manifest, usages.AddRange(razorUsages));
                     if (used.Count == 0)
                     {
                         continue;
@@ -139,37 +157,35 @@ public class IconifyBundleGenerator :
             });
     }
 
-    // A pack member access: either resolved to the pack's prefix (the pack type is referenced), or - when the
-    // left side does not bind to anything - the class-name token it was written with (embedded mode).
-    readonly record struct Use(string? Prefix, string? ClassName, string Member);
-
-    static Use? Usage(GeneratorSyntaxContext context)
+    // The name the left side of an access is written with, and the member: Feather.Activity,
+    // IconifyBundle.Feather.Activity and global::IconifyBundle.Feather.Activity all give (Feather, Activity).
+    static (string Name, string Member)? Access(MemberAccessExpressionSyntax access)
     {
-        var access = (MemberAccessExpressionSyntax)context.Node;
-        var member = access.Name.Identifier.ValueText;
-        var info = context.SemanticModel.GetSymbolInfo(access.Expression);
-
-        // Static access (Feather.Activity): the left operand resolves to the pack type itself.
-        if (info.Symbol is INamedTypeSymbol type)
+        if (RightmostName(access.Expression) is { } name)
         {
-            if (PackPrefix(type) is { } prefix)
-            {
-                return new(prefix, null, member);
-            }
-
-            return null;
-        }
-
-        // Unbound: in embedded mode the pack class is generated, so it is not in the input compilation. Take
-        // the rightmost name of the left side (Feather, IconifyBundle.Feather, global::IconifyBundle.Feather).
-        if (info.Symbol is null &&
-            info.CandidateSymbols.IsEmpty &&
-            RightmostName(access.Expression) is { } className)
-        {
-            return new(null, className, member);
+            return (name, access.Name.Identifier.ValueText);
         }
 
         return null;
+    }
+
+    // using F = IconifyBundle.Feather; gives (F, Feather)
+    static (string Alias, string Target)? Alias(UsingDirectiveSyntax directive)
+    {
+        var target = directive.NamespaceOrType switch
+        {
+            QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
+            AliasQualifiedNameSyntax qualified => qualified.Name.Identifier.ValueText,
+            SimpleNameSyntax simple => simple.Identifier.ValueText,
+            _ => null
+        };
+
+        if (target is null)
+        {
+            return null;
+        }
+
+        return (directive.Alias!.Name.Identifier.ValueText, target);
     }
 
     static string? RightmostName(ExpressionSyntax expression) =>
@@ -196,25 +212,9 @@ public class IconifyBundleGenerator :
         return false;
     }
 
-    static string? PackPrefix(INamedTypeSymbol type)
-    {
-        foreach (var attribute in type.GetAttributes())
-        {
-            if (attribute.AttributeClass?.ToDisplayString() == "IconifyBundle.IconifyPackAttribute" &&
-                attribute.ConstructorArguments.Length > 0 &&
-                attribute.ConstructorArguments[0].Value is string prefix)
-            {
-                return prefix;
-            }
-        }
-
-        return null;
-    }
-
     static List<string> ResolveUsed(
         Manifest manifest,
-        IEnumerable<(string Prefix, string Member)> usages,
-        IEnumerable<(string ClassName, string Member)> razorUsages)
+        IEnumerable<(string ClassName, string Member)> usages)
     {
         var memberToIcon = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var (icon, member) in Emitter.Members(manifest))
@@ -230,18 +230,8 @@ public class IconifyBundleGenerator :
 
         var used = new SortedSet<string>(StringComparer.Ordinal);
 
-        // C# usages are resolved semantically to the pack prefix; razor usages are textual, so they carry
-        // the class-name token instead and match against the pack's class name.
-        foreach (var (prefix, member) in usages)
-        {
-            if (prefix == manifest.Prefix &&
-                memberToIcon.TryGetValue(member, out var icon))
-            {
-                used.Add(icon);
-            }
-        }
-
-        foreach (var (className, member) in razorUsages)
+        // Both C# and razor usages carry the class name they were written with
+        foreach (var (className, member) in usages)
         {
             if (className == manifest.ClassName &&
                 memberToIcon.TryGetValue(member, out var icon))

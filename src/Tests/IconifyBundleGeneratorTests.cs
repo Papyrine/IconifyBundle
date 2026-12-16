@@ -165,6 +165,71 @@ public class IconifyBundleGeneratorTests
             ["'Feather.AlertCircle' is obsolete: 'Renamed upstream: use CircleAlert ('circle-alert').'"]);
     }
 
+    // An access written through a using alias of the pack class counts as one written with its name.
+    const string aliasUsage =
+        """
+        using F = IconifyBundle.Feather;
+
+        namespace IconifyBundle
+        {
+            [IconifyPack("feather")]
+            public static class Feather
+            {
+                public static Icon Activity => default;
+                public static Icon AlertCircle => default;
+            }
+        }
+
+        public class Use
+        {
+            public static IconifyBundle.Icon A = F.AlertCircle;
+        }
+        """;
+
+    [Test]
+    public Task Resource_mode_detects_usage_through_an_alias() =>
+        Verify(GeneratorRunner.Run(featherData, disk: false, source: aliasUsage));
+
+    // In embedded mode the aliased pack class exists only once the generator emits it, so a missed
+    // alias leaves it ungenerated and the consumer fails to compile.
+    [Test]
+    public async Task Embedded_mode_detects_usage_through_an_alias()
+    {
+        var errors = GeneratorRunner.CompileErrors(
+            featherData,
+            """
+            global using F = IconifyBundle.Feather;
+
+            class Use
+            {
+                public static IconifyBundle.Icon A = F.AlertCircle;
+            }
+            """,
+            runtime: false);
+        await Assert.That(errors.Select(_ => _.ToString())).IsEmpty();
+    }
+
+    // The IDE runs the generator again on every keystroke. Typing that adds or changes no pack access
+    // (here a type name half typed, so it binds to nothing) has to leave every output reused rather than
+    // re-resolving the used icons of every pack.
+    [Test]
+    public async Task Editing_code_that_uses_no_pack_reuses_the_outputs()
+    {
+        var result = GeneratorRunner.RunEdit(
+            featherData,
+            usage + "class Edit { void M() => Consol.WriteLine(); }",
+            usage + "class Edit { void M() => Consol.WriteLin(); }");
+
+        var reasons = result
+            .TrackedOutputSteps
+            .SelectMany(_ => _.Value)
+            .SelectMany(_ => _.Outputs)
+            .Select(_ => _.Reason)
+            .ToList();
+        await Assert.That(reasons).IsNotEmpty();
+        await Assert.That(reasons.Where(_ => _ != IncrementalStepRunReason.Cached).Select(_ => _.ToString())).IsEmpty();
+    }
+
     // With the runtime referenced, nothing is embedded: the existing registration output is unchanged.
     [Test]
     public async Task Runtime_mode_embeds_nothing()

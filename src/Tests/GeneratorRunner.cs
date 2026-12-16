@@ -35,6 +35,38 @@ static class GeneratorRunner
         ];
     }
 
+    /// <summary>
+    /// Runs the generator over <paramref name="source"/>, then again after it is replaced by
+    /// <paramref name="edited"/>, as the IDE does on a keystroke. Returns the second run, which records
+    /// whether each step ran again or was reused.
+    /// </summary>
+    public static GeneratorRunResult RunEdit(string data, string source, string edited)
+    {
+        var parseOptions = new CSharpParseOptions(LanguageVersion.Preview);
+        var tree = CSharpSyntaxTree.ParseText(source, parseOptions);
+        var compilation = CSharpCompilation.Create(
+            "GeneratorTest",
+            [tree],
+            references,
+            new(OutputKind.DynamicallyLinkedLibrary));
+
+        var driver = CSharpGeneratorDriver
+            .Create(
+                generators: [new IconifyBundleGenerator().AsSourceGenerator()],
+                additionalTexts: [new TestAdditionalText("pack.icondata", data)],
+                parseOptions: parseOptions,
+                optionsProvider: new TestOptionsProvider(false, "feather"),
+                driverOptions: new(IncrementalGeneratorOutputKind.None, trackIncrementalGeneratorSteps: true))
+            .RunGenerators(compilation);
+
+        var next = compilation.ReplaceSyntaxTree(tree, CSharpSyntaxTree.ParseText(edited, parseOptions));
+        return driver
+            .RunGenerators(next)
+            .GetRunResult()
+            .Results
+            .Single();
+    }
+
     static GeneratorDriver Drive(
         string? data,
         bool disk,
