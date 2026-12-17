@@ -58,7 +58,9 @@ The referenced icons are written to the build and publish output as `.svg` files
 ### PNG and BMP
 
 For UI stacks that cannot draw SVG (WinForms, for example), the referenced icons can also be rendered to
-PNG or BMP **at build time**, in either mode, so the app needs no SVG renderer at runtime:
+PNG or BMP **at build time**, in Resource or Disk mode, so the app needs no SVG renderer at runtime. The
+rasters are read through the runtime, so [build-time only](#build-time-only-no-runtime-dependency) projects get
+none:
 
 ```xml
 <PropertyGroup>
@@ -221,6 +223,7 @@ embedded types are internal, so:
   `@icon.ToMarkup()` instead.
 * The runtime-only APIs (`IconPack`, `IconRegistry`, `IconifyJson`, `PathOf`) are not embedded, and Disk mode
   is ignored: the icon data is always baked in.
+* No [PNG or BMP](#png-and-bmp) is rendered: the `IconifyBundleRaster*` properties are ignored.
 
 Embedded mode is chosen automatically when the compilation has no `IconifyBundle` assembly reference.
 Naming `IconifyBundle` directly, as above, ensures the build gets a generator version that supports it.
