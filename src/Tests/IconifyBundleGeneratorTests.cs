@@ -305,14 +305,67 @@ public class IconifyBundleGeneratorTests
         return Verify(GeneratorRunner.Run(data, disk: false, source: usage, rasterSizes: "4"));
     }
 
-    // Rasters are read through the runtime's IconRegistry, which embedded mode does not reference, so it
-    // renders none (and still compiles).
+    // Embedded mode: the consumer reads rasters through the generated Icon, as it would through the runtime's.
+    const string embeddedRasterUsage =
+        """
+        using IconifyBundle;
+
+        public static class Use
+        {
+            public static byte[] Png() => Feather.Activity.Png(16).ToArray();
+            public static byte[] Bmp() => Feather.Activity.Bmp(16).ToArray();
+            public static int[] PngSizes() => System.Linq.Enumerable.ToArray(Feather.Activity.PngSizes);
+            public static int[] AlertSizes() => System.Linq.Enumerable.ToArray(Feather.AlertCircle.BmpSizes);
+
+            public static string Missing()
+            {
+                try
+                {
+                    Feather.Activity.OpenPng(99);
+                    return "";
+                }
+                catch (System.Collections.Generic.KeyNotFoundException exception)
+                {
+                    return exception.Message;
+                }
+            }
+        }
+        """;
+
+    // Rasters are embedded with the pack class: one table for every pack, read by Icon's raster members.
     [Test]
-    public async Task Embedded_mode_emits_no_rasters()
+    public Task Embedded_mode_with_rasters_embeds_the_used_icons() =>
+        Verify(GeneratorRunner.Run(rasterData, disk: false, source: embeddedRasterUsage, runtime: false, rasterFormats: "png,bmp", rasterSizes: "8", rasterColor: "336699"));
+
+    // The embedded rasters read back as the bytes the rasteriser renders, with no runtime to register them.
+    [Test]
+    public async Task Embedded_mode_rasters_read_back_without_the_runtime()
     {
-        var result = GeneratorRunner.Run(rasterData, disk: false, source: embeddedUsage, runtime: false, rasterFormats: "png", rasterSizes: "16");
-        var hints = result.GeneratedTrees.Select(_ => Path.GetFileName(_.FilePath)).ToList();
-        await Assert.That(hints).IsEquivalentTo(["IconifyBundle.Embedded.g.cs", "Feather.g.cs"]);
-        await Assert.That(result.Diagnostics.Select(_ => _.ToString())).IsEmpty();
+        var assembly = GeneratorRunner.LoadEmbedded(rasterData, embeddedRasterUsage, rasterFormats: "png,bmp", rasterSizes: "16,24");
+        var use = assembly.GetType("Use")!;
+        object? Call(string method) => use.GetMethod(method)!.Invoke(null, null);
+
+        await Assert.That((byte[]) Call("Png")!).IsEquivalentTo(IconifyBundle.Raster.IconRaster.Encode(RasterTests.FeatherActivity, 24, 24, 16, 0xFF000000, "png"));
+        await Assert.That((byte[]) Call("Bmp")!).IsEquivalentTo(IconifyBundle.Raster.IconRaster.Encode(RasterTests.FeatherActivity, 24, 24, 16, 0xFF000000, "bmp"));
+        await Assert.That((int[]) Call("PngSizes")!).IsEquivalentTo([16, 24]);
+        await Assert.That((int[]) Call("AlertSizes")!).IsEquivalentTo([16, 24]);
+        await Assert.That((string) Call("Missing")!).Contains("Available sizes: 16, 24. Add 99 to IconifyBundleRasterSizes");
+    }
+
+    // Icon's raster members name EmbeddedRasters, so it is there, empty, before any icon is used.
+    [Test]
+    public async Task Embedded_mode_with_rasters_and_no_usage_compiles()
+    {
+        var errors = GeneratorRunner.CompileErrors(
+            rasterData,
+            """
+            class Use
+            {
+                static int Count(IconifyBundle.Icon icon) => icon.PngSizes.Count;
+            }
+            """,
+            runtime: false,
+            rasterSizes: "16");
+        await Assert.That(errors.Select(_ => _.ToString())).IsEmpty();
     }
 }

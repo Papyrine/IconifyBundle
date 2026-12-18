@@ -99,7 +99,6 @@ public class IconifyBundleGenerator :
             .SelectMany(static (text, token) => ScanRazor(text, token));
 
         // Optional PNG/BMP renderings (IconifyBundleRasterSizes etc.), handed over by IconifyBundle.targets.
-        // They are read through the runtime's Icon/IconRegistry, so embedded mode produces none.
         var raster = context.AnalyzerConfigOptionsProvider.Select(static (provider, _) =>
         {
             var options = provider.GlobalOptions;
@@ -133,16 +132,18 @@ public class IconifyBundleGenerator :
                 }
             });
 
+        var hasPacks = manifests.Collect().Select(static (manifests, _) => manifests.Length > 0);
+
         // Embedded mode always carries the core types once a pack is referenced, so code that names Icon
-        // compiles even before any icon is used.
+        // compiles even before any icon is used. With rasters, Icon gets the PNG/BMP members too.
         context.RegisterSourceOutput(
-            manifests.Collect().Combine(embedded).Combine(components),
+            hasPacks.Combine(embedded).Combine(components).Combine(raster),
             static (productionContext, data) =>
             {
-                var ((manifests, embedded), components) = data;
-                if (embedded && manifests.Length > 0)
+                var (((hasPacks, embedded), components), raster) = data;
+                if (embedded && hasPacks)
                 {
-                    productionContext.AddSource("IconifyBundle.Embedded.g.cs", Emitter.EmitEmbeddedCore(components));
+                    productionContext.AddSource("IconifyBundle.Embedded.g.cs", Emitter.EmitEmbeddedCore(components, raster.Enabled));
                 }
             });
 
@@ -236,15 +237,15 @@ public class IconifyBundleGenerator :
                 }
             });
 
-        // Resource mode rasters: render each used icon (cached per icon, so an unchanged icon is not rendered
-        // again) and embed the bytes.
+        // Resource and embedded mode rasters: render each used icon (cached per icon, so an unchanged icon is
+        // not rendered again) and embed the bytes. Embedded mode ignores Disk mode, so its rasters are
+        // embedded too.
         var rendered = packUsages.Combine(raster).Combine(disk).Combine(embedded)
             .SelectMany(static (data, _) =>
             {
                 var (((usage, raster), disk), embedded) = data;
                 var jobs = ImmutableArray.CreateBuilder<RasterJob>();
-                if (disk ||
-                    embedded ||
+                if ((disk && !embedded) ||
                     !raster.Enabled)
                 {
                     return jobs.ToImmutable();
@@ -264,9 +265,11 @@ public class IconifyBundleGenerator :
             .Select(static (job, _) => job.Render());
 
         context.RegisterSourceOutput(
-            rendered.Collect(),
-            static (productionContext, icons) =>
+            rendered.Collect().Combine(embedded).Combine(hasPacks.Combine(raster)),
+            static (productionContext, data) =>
             {
+                var ((icons, embedded), (hasPacks, raster)) = data;
+                var all = new List<(string Prefix, RenderedRaster Raster)>();
                 foreach (var pack in icons.GroupBy(_ => (_.Job.Prefix, _.Job.ClassName)))
                 {
                     var rasters = new List<RenderedRaster>();
@@ -287,10 +290,23 @@ public class IconifyBundleGenerator :
                         rasters.AddRange(icon.Rasters);
                     }
 
-                    if (rasters.Count > 0)
+                    if (embedded)
+                    {
+                        all.AddRange(rasters.Select(_ => (pack.Key.Prefix, _)));
+                    }
+                    else if (rasters.Count > 0)
                     {
                         productionContext.AddSource($"{pack.Key.ClassName}.Rasters.g.cs", Emitter.EmitResourceRasters(pack.Key.Prefix, pack.Key.ClassName, rasters));
                     }
+                }
+
+                // One table for every pack, there whenever the embedded Icon has raster members (see
+                // EmitEmbeddedCore), even before any icon is used.
+                if (embedded &&
+                    hasPacks &&
+                    raster.Enabled)
+                {
+                    productionContext.AddSource("IconifyBundle.Rasters.g.cs", Emitter.EmitEmbeddedRasters(all));
                 }
             });
     }
