@@ -178,6 +178,83 @@ public class RasterTests
     }
 
     [Test]
+    [Arguments("rgba", 6)]
+    [Arguments("grey", 4)]
+    [Arguments("palette", 3)]
+    [Arguments("gradient", 6)]
+    // One pixel: a palette's PLTE and tRNS chunks cost more than the three bytes it saves.
+    [Arguments("pixel", 6)]
+    public async Task Png_picks_the_smallest_layout_and_decodes_exactly(string kind, int colourType)
+    {
+        var random = new Random(kind.Length);
+        var size = kind == "pixel" ? 1 : 40;
+        var colours = new uint[] { 0x00000000, 0x40FF0000, 0xFF336699, 0xFFFFFFFF, 0x80102030, 0xFF00FF00 };
+        var rgba = new byte[size * size * 4];
+        for (var i = 0; i < size * size; i++)
+        {
+            int x = i % size, y = i / size;
+            var argb = kind switch
+            {
+                // Noise with more than 256 colours: only RGBA can hold it.
+                "rgba" => (uint)random.Next() | 0x80000000u,
+                // Noise where every pixel is grey: grey+alpha holds it in half the bytes.
+                "grey" => (uint)(random.Next(256) << 24) | (uint)random.Next(256) * 0x010101u,
+                // A few colours, some translucent: a palette with a tRNS chunk.
+                "palette" => colours[random.Next(colours.Length)],
+                // A smooth gradient of 1600 colours, which the row filters shrink.
+                "gradient" => 0xFF000000u | (uint)(x * 6 << 16) | (uint)(y * 6 << 8) | (uint)(x + y) * 3,
+                _ => 0x80336699u
+            };
+            rgba[i * 4] = (byte)(argb >> 16);
+            rgba[i * 4 + 1] = (byte)(argb >> 8);
+            rgba[i * 4 + 2] = (byte)argb;
+            rgba[i * 4 + 3] = (byte)(argb >> 24);
+        }
+
+        var png = PngEncoder.Encode(rgba, size, size);
+        var (width, height, decoded) = PngReader.Read(png);
+
+        await Assert.That(PngReader.ColourType(png)).IsEqualTo((byte)colourType);
+        await Assert.That(width).IsEqualTo(size);
+        await Assert.That(height).IsEqualTo(size);
+        await Assert.That(decoded.SequenceEqual(rgba)).IsTrue();
+        await Assert.That(PngEncoder.Encode(rgba, size, size).SequenceEqual(png)).IsTrue();
+    }
+
+    [Test]
+    [Arguments(15)]
+    [Arguments(7)]
+    public async Task Huffman_lengths_are_limited_and_complete(int limit)
+    {
+        // Fibonacci weights build the deepest tree there is: unlimited, the longest code would be 29 bits.
+        var frequencies = new int[30];
+        int current = 1, next = 1;
+        for (var i = 0; i < frequencies.Length; i++)
+        {
+            frequencies[i] = current;
+            (current, next) = (next, current + next);
+        }
+
+        var lengths = Huffman.Lengths(frequencies, limit);
+
+        await Assert.That(lengths.All(_ => _ is > 0)).IsTrue();
+        await Assert.That(lengths.Max()).IsLessThanOrEqualTo(limit);
+        // The Kraft sum is exactly 1: no code is wasted, and none is a prefix of another.
+        await Assert.That(lengths.Sum(_ => 1L << (limit - _))).IsEqualTo(1L << limit);
+    }
+
+    [Test]
+    public async Task Huffman_gives_a_lone_symbol_a_partner()
+    {
+        // Deflate needs two codes even when one symbol is used.
+        var lengths = Huffman.Lengths(new[] { 0, 0, 9, 0 }, 15);
+
+        await Assert.That(lengths[2]).IsEqualTo(1);
+        await Assert.That(lengths.Count(_ => _ == 1)).IsEqualTo(2);
+        await Assert.That(lengths.Count(_ => _ == 0)).IsEqualTo(2);
+    }
+
+    [Test]
     [Arguments(0)]
     [Arguments(1)]
     [Arguments(1000)]
@@ -356,7 +433,8 @@ public class RasterTests
 
 /// <summary>
 /// A minimal PNG reader, independent of the encoder under test: it checks each chunk's CRC with a bitwise
-/// CRC-32, inflates with .NET's zlib, and reverses the row filters.
+/// CRC-32, inflates with .NET's zlib, reverses the row filters, and expands 8-bit palette (with tRNS),
+/// grey+alpha or RGBA to RGBA.
 /// </summary>
 static class PngReader
 {
@@ -367,7 +445,50 @@ static class PngReader
             throw new("Not a PNG");
         }
 
+        var (width, height, colourType, pixels, palette, transparency) = ReadRaw(png);
+        var rgba = new byte[width * height * 4];
+        for (var i = 0; i < width * height; i++)
+        {
+            switch (colourType)
+            {
+                case 6:
+                    Array.Copy(pixels, i * 4, rgba, i * 4, 4);
+                    break;
+                case 4:
+                    rgba[i * 4] = rgba[i * 4 + 1] = rgba[i * 4 + 2] = pixels[i * 2];
+                    rgba[i * 4 + 3] = pixels[i * 2 + 1];
+                    break;
+                case 3:
+                    var entry = pixels[i];
+                    if (palette == null ||
+                        entry * 3 >= palette.Length)
+                    {
+                        throw new($"Palette index {entry} is out of range");
+                    }
+
+                    Array.Copy(palette, entry * 3, rgba, i * 4, 3);
+                    rgba[i * 4 + 3] = transparency != null && entry < transparency.Length ? transparency[entry] : (byte)255;
+                    break;
+            }
+        }
+
+        return (width, height, rgba);
+    }
+
+    public static byte ColourType(byte[] png) =>
+        ReadRaw(png).ColourType;
+
+    static (int Width, int Height, byte ColourType, byte[] Pixels, byte[]? Palette, byte[]? Transparency) ReadRaw(byte[] png)
+    {
+        if (!png.Take(8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }))
+        {
+            throw new("Not a PNG");
+        }
+
         int width = 0, height = 0;
+        byte colourType = 0;
+        byte[]? palette = null;
+        byte[]? transparency = null;
         using var idat = new MemoryStream();
         var offset = 8;
         while (offset < png.Length)
@@ -386,12 +507,31 @@ static class PngReader
                 case "IHDR":
                     width = BigEndian(png, offset + 8);
                     height = BigEndian(png, offset + 12);
+                    colourType = data[9];
                     if (data[8] != 8 ||
-                        data[9] != 6)
+                        colourType is not (3 or 4 or 6))
                     {
-                        throw new("Expected 8-bit RGBA");
+                        throw new($"Expected 8-bit palette, grey+alpha or RGBA, got depth {data[8]} colour type {colourType}");
                     }
 
+                    break;
+                case "PLTE":
+                    if (length % 3 != 0 ||
+                        length > 256 * 3)
+                    {
+                        throw new($"Bad PLTE length {length}");
+                    }
+
+                    palette = data.ToArray();
+                    break;
+                case "tRNS":
+                    if (palette == null ||
+                        length > palette.Length / 3)
+                    {
+                        throw new("tRNS must follow PLTE and be no longer than it");
+                    }
+
+                    transparency = data.ToArray();
                     break;
                 case "IDAT":
                     idat.Write(data);
@@ -401,18 +541,29 @@ static class PngReader
             offset += 12 + length;
         }
 
+        var bytesPerPixel = colourType switch
+        {
+            6 => 4,
+            4 => 2,
+            _ => 1
+        };
         var raw = Inflate(idat.ToArray());
-        var stride = width * 4;
-        var rgba = new byte[stride * height];
+        var stride = width * bytesPerPixel;
+        if (raw.Length != (stride + 1) * height)
+        {
+            throw new($"Expected {(stride + 1) * height} bytes of image data, got {raw.Length}");
+        }
+
+        var pixels = new byte[stride * height];
         for (var y = 0; y < height; y++)
         {
             var filter = raw[y * (stride + 1)];
             for (var x = 0; x < stride; x++)
             {
                 var value = raw[y * (stride + 1) + 1 + x];
-                var left = x >= 4 ? rgba[y * stride + x - 4] : 0;
-                var up = y > 0 ? rgba[(y - 1) * stride + x] : 0;
-                var upLeft = x >= 4 && y > 0 ? rgba[(y - 1) * stride + x - 4] : 0;
+                var left = x >= bytesPerPixel ? pixels[y * stride + x - bytesPerPixel] : 0;
+                var up = y > 0 ? pixels[(y - 1) * stride + x] : 0;
+                var upLeft = x >= bytesPerPixel && y > 0 ? pixels[(y - 1) * stride + x - bytesPerPixel] : 0;
                 var predictor = filter switch
                 {
                     0 => 0,
@@ -422,11 +573,11 @@ static class PngReader
                     4 => Paeth(left, up, upLeft),
                     _ => throw new($"Bad filter {filter}")
                 };
-                rgba[y * stride + x] = (byte)(value + predictor);
+                pixels[y * stride + x] = (byte)(value + predictor);
             }
         }
 
-        return (width, height, rgba);
+        return (width, height, colourType, pixels, palette, transparency);
     }
 
     public static byte[] Inflate(byte[] zlib)

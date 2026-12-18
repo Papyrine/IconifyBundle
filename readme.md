@@ -129,8 +129,9 @@ var size = (int)Math.Round(16 * control.DeviceDpi / 96.0);
 var bitmap = new Bitmap(Fluent.Folder24Regular.OpenPng(size));
 ```
 
-PNGs are 8-bit RGBA. BMPs are 32-bit BGRA with a `BITMAPV5HEADER` alpha mask, which GDI+ and WIC load with
-transparency. Both are tagged 96 DPI.
+PNGs are 8 bits per channel with alpha, stored as RGBA, grey+alpha or a palette, whichever compresses
+smallest; every PNG decoder reads them back to the same RGBA pixels. BMPs are 32-bit BGRA with a
+`BITMAPV5HEADER` alpha mask, which GDI+ and WIC load with transparency. Both are tagged 96 DPI.
 
 #### Rendering
 

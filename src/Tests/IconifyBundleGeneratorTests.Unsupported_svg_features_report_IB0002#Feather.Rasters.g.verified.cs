@@ -9,14 +9,13 @@ static class FeatherRasters
     internal static void Initialize()
     {
         var data = new global::IconifyBundle.RasterData(Data);
-        global::IconifyBundle.IconRegistry.RegisterRaster("feather", "activity", "png", 4, data, 0, 99);
+        global::IconifyBundle.IconRegistry.RegisterRaster("feather", "activity", "png", 4, data, 0, 94);
     }
 
     static global::System.ReadOnlySpan<byte> Data() => new byte[]
     {
-        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4, 8, 6, 0, 0, 0, 169, 241, 158,
-        126, 0, 0, 0, 9, 112, 72, 89, 115, 0, 0, 14, 196, 0, 0, 14, 196, 1, 149, 43, 14, 27, 0, 0, 0, 21, 73, 68, 65, 84, 120, 1,
-        99, 64, 7, 140, 64, 44, 128, 44, 192, 132, 161, 4, 29, 0, 0, 3, 171, 0, 20, 134, 249, 149, 148, 0, 0, 0, 0, 73, 69, 78, 68, 174,
-        66, 96, 130,
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 4, 0, 0, 0, 4, 8, 4, 0, 0, 0, 3, 248, 86,
+        245, 0, 0, 0, 9, 112, 72, 89, 115, 0, 0, 14, 196, 0, 0, 14, 196, 1, 149, 43, 14, 27, 0, 0, 0, 16, 73, 68, 65, 84, 120, 1,
+        99, 64, 0, 1, 40, 68, 48, 160, 0, 0, 8, 228, 0, 129, 127, 114, 75, 92, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
     };
 }
