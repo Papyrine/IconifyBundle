@@ -19,8 +19,10 @@ static class GeneratorRunner
     public static IReadOnlyList<Diagnostic> CompileErrors(
         string? data,
         string source,
-        bool runtime = true) =>
-        Compile(data, source, runtime)
+        bool runtime = true,
+        string? rasterFormats = null,
+        string? rasterSizes = null) =>
+        Compile(data, source, runtime, rasterFormats, rasterSizes)
             .Where(_ => _.Severity == DiagnosticSeverity.Error)
             .ToList();
 
@@ -28,14 +30,38 @@ static class GeneratorRunner
     public static IReadOnlyList<Diagnostic> Compile(
         string? data,
         string source,
-        bool runtime = true)
+        bool runtime = true,
+        string? rasterFormats = null,
+        string? rasterSizes = null)
     {
-        Drive(data, false, "feather", source, null, runtime, null, null, null, out var output, out var generatorDiagnostics);
+        Drive(data, false, "feather", source, null, runtime, rasterFormats, rasterSizes, null, out var output, out var generatorDiagnostics);
         return
         [
             .. generatorDiagnostics,
             .. output.GetDiagnostics()
         ];
+    }
+
+    /// <summary>
+    /// Runs the generator, compiles what it produces with <paramref name="source"/>, and loads the result,
+    /// so a test can call the generated code. Embedded mode only: without the runtime there is nothing
+    /// else for the assembly to load.
+    /// </summary>
+    public static System.Reflection.Assembly LoadEmbedded(
+        string data,
+        string source,
+        string? rasterFormats = null,
+        string? rasterSizes = null)
+    {
+        Drive(data, false, "feather", source, null, false, rasterFormats, rasterSizes, null, out var output, out _);
+        using var stream = new MemoryStream();
+        var result = output.Emit(stream);
+        if (!result.Success)
+        {
+            throw new(string.Join(Environment.NewLine, result.Diagnostics));
+        }
+
+        return new System.Runtime.Loader.AssemblyLoadContext(null, isCollectible: true).LoadFromStream(new MemoryStream(stream.ToArray()));
     }
 
     /// <summary>
